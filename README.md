@@ -55,3 +55,7 @@ Na página do GitHub: aba **Actions**, `bot-observador`, **Run workflow**.
 - **Dez dias de candles são pouco** para dizer se a estratégia funciona. Em 26/12/2026, o backtest tinha uma operação só, com perda.
 - **O preço do Yahoo não é o que uma corretora pagaria.** O custo é uma estimativa fixa.
 - **Projeto educacional.** Não é recomendação de investimento.
+
+## Sobre o projeto
+
+Projeto pessoal. A primeira versão é de setembro de 2026; a correção de dezembro, a simulação por dia e os testes foram feitos com apoio de IA (Claude Code).
