@@ -9,7 +9,7 @@ from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 import pandas as pd
 from config import *
-from strategy import load, session, signals, simulate
+from strategy import accumulate, hold, load, session, signals, simulate, summary
 
 NY = ZoneInfo(TZ)
 
@@ -57,9 +57,35 @@ def report(df, day, trades, now):
     L += [f"\n_Gerado em {now:%Y-%m-%d às %H:%M} (NY)._\n"]
     return "\n".join(L)
 
+def score(df, now):
+    """O placar: tudo o que a versão atual simulou, desde SCORE_SINCE, num arquivo só."""
+    days = sorted(f[:-3] for f in os.listdir(REPORT_DIR) if f[:4].isdigit() and f.endswith(".md") and f[:-3] >= SCORE_SINCE)
+    trades = pd.read_csv(TRADES_FILE).to_dict("records") if os.path.exists(TRADES_FILE) else []
+    trades = [t for t in trades if str(t["day"]) >= SCORE_SINCE]
+    s = summary(trades)
+    L = ["# Placar da simulação\n",
+         f"Tudo o que a versão atual do bot simulou desde {SCORE_SINCE}, com as regras do README e sem olhar o futuro. Nenhuma ordem de verdade.\n",
+         "| | |", "|---|---|",
+         f"| Dias simulados | {len(days)} |",
+         f"| Operações | {s['trades']} |"]
+    if s["trades"]:
+        pf = "sem perdas" if s["profit_factor"] is None else f"{s['profit_factor']:.2f}"
+        L += [f"| Acertos | {s['wins']} de {s['trades']} |",
+              f"| Resultado, com juros compostos | {s['total']:+.2%} |",
+              f"| Fator de lucro | {pf} |",
+              f"| Maior queda | {s['drawdown']:.2%} |"]
+    bh = hold(df, date.fromisoformat(days[0]), date.fromisoformat(days[-1])) if days else None
+    if bh is not None:
+        L.append(f"| O dólar no mesmo período | {bh:+.2%} |")
+    L += ["\nCom menos de 30 operações, estes números não dizem se a estratégia funciona: são só o registro do que ela fez.\n",
+          f"_Atualizado em {now:%Y-%m-%d às %H:%M} (NY)._\n"]
+    with open(SCORE_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(L))
+
 def main(now=None, df=None):
+    """`df`, nos testes: os candles já prontos, sem a internet e sem mexer no histórico guardado."""
     now = now or datetime.now(NY)
-    df = signals(closed_bars(load() if df is None else df, now))
+    df = signals(accumulate(closed_bars(load(), now)) if df is None else closed_bars(df, now))
     state = load_state()
     last = state.get("report_day") or str(now.date() - timedelta(days=1))
 
@@ -78,6 +104,10 @@ def main(now=None, df=None):
                 f.write(txt)
         save_state({"report_day": str(day)})        # um dia por vez: se o próximo falhar, este já está guardado
         print(txt)
+
+    if days or not os.path.exists(SCORE_FILE):
+        os.makedirs(REPORT_DIR, exist_ok=True)
+        score(df, now)
 
     today = now.date()
     print(f"{now:%Y-%m-%d %H:%M} NY | relatórios novos: {len(days)}")

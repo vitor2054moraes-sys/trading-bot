@@ -21,9 +21,9 @@ MFI_LEN     = 14
 MFI_HIGH    = 70
 COST        = 0.0002              # custo por operação (spread + taxas), em fração do preço
 
-# Só para a estratégia antiga (signals_ema)
-EMA_FAST    = 8
-
-STATE_FILE  = "data/state.json"
-TRADES_FILE = "data/trades.csv"
-REPORT_DIR  = "reports"
+STATE_FILE   = "data/state.json"
+TRADES_FILE  = "data/trades.csv"
+CANDLES_FILE = "data/candles.csv"  # o histórico guardado: o Yahoo só devolve os últimos 10 dias
+REPORT_DIR   = "reports"
+SCORE_FILE   = "reports/PLACAR.md"
+SCORE_SINCE  = "2026-12-22"        # o primeiro dia simulado pela versão que não depende da hora

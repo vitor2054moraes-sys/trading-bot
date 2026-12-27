@@ -9,7 +9,7 @@ import pandas as pd
 
 import main as bot
 from config import COST, MAX_TRADES
-from strategy import signals, simulate
+from strategy import accumulate, signals, simulate, summary
 
 DAY = date(2026, 12, 22)                      # uma terça-feira
 
@@ -77,7 +77,7 @@ class Reports(unittest.TestCase):
         days = ("2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25")
         with mock.patch.object(bot, "signals", lambda df: df):
             bot.main(datetime(*when, tzinfo=bot.NY), bars({"10:00": dict(entry=True)}, days))
-        return sorted(os.listdir("reports")) if os.path.isdir("reports") else []
+        return sorted(f for f in os.listdir("reports") if f[:4].isdigit()) if os.path.isdir("reports") else []
 
     def trades(self):
         with open("data/trades.csv", encoding="utf-8") as f:
@@ -99,6 +99,72 @@ class Reports(unittest.TestCase):
     def test_the_hour_of_the_run_does_not_change_the_day(self):
         late, soon = (simulate(signals(bot.closed_bars(self.prices(), datetime(*w, tzinfo=bot.NY))), DAY) for w in ((2026, 12, 25, 20, 0), (2026, 12, 22, 16, 0)))
         self.assertEqual(late, soon)
+
+    def score(self):
+        with open("reports/PLACAR.md", encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_score_adds_up_every_simulated_day(self):
+        bot.save_state({"report_day": "2026-12-21"})
+        self.run_at(2026, 12, 26, 3, 0)                       # 22 a 25: quatro dias, uma compra em cada, sem o preço sair do lugar
+        s = self.score()
+        for linha in ("| Dias simulados | 4 |", "| Operações | 4 |", "| Acertos | 0 de 4 |", "| Fator de lucro | 0.00 |", "| O dólar no mesmo período | +0.00% |"):
+            self.assertIn(linha, s)
+        self.assertIn(f"| Resultado, com juros compostos | {(1 - 2 * COST) ** 4 - 1:+.2%} |", s)
+
+    def test_the_score_without_trades(self):
+        with mock.patch.object(bot, "signals", lambda df: df):
+            bot.main(datetime(2026, 12, 23, 18, 0, tzinfo=bot.NY), bars(days=("2026-12-23",)))
+        s = self.score()
+        self.assertIn("| Operações | 0 |", s)
+        self.assertNotIn("Acertos", s)
+
+    def test_the_score_is_written_once_even_with_nothing_new(self):
+        bot.save_state({"report_day": "2026-12-21"})
+        self.run_at(2026, 12, 26, 3, 0)
+        os.remove("reports/PLACAR.md")
+        self.run_at(2026, 12, 26, 9, 0)                       # nenhum dia novo, mas o placar faltava
+        self.assertIn("| Dias simulados | 4 |", self.score())
+
+
+class Numbers(unittest.TestCase):
+    def test_summary_with_compound_returns(self):
+        s = summary([dict(pnl_pct=1.0), dict(pnl_pct=-2.0), dict(pnl_pct=0.5)])
+        self.assertEqual((s["trades"], s["wins"]), (3, 2))
+        self.assertAlmostEqual(s["total"], 1.01 * 0.98 * 1.005 - 1)
+        self.assertAlmostEqual(s["profit_factor"], 0.015 / 0.02)
+        self.assertAlmostEqual(s["drawdown"], 1.01 * 0.98 / 1.01 - 1)
+
+    def test_summary_edges(self):
+        self.assertEqual(summary([]), dict(trades=0))
+        self.assertIsNone(summary([dict(pnl_pct=0.3)])["profit_factor"], "sem perdas, não há divisão")
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.path = os.path.join(self.folder.name, "data", "candles.csv")
+
+    def candles(self, start, n, price=5.0):
+        i = pd.date_range(start, periods=n, freq="15min", tz="America/New_York")
+        return pd.DataFrame(dict(open=price, high=price + 0.01, low=price - 0.01, close=price, volume=0, entry=False), index=i)
+
+    def test_keeps_what_was_stored_and_adds_the_new(self):
+        accumulate(self.candles("2026-12-22 09:30", 3), self.path)
+        later = self.candles("2026-12-22 10:00", 3, price=5.2)       # o das 10h00 já estava guardado, com 5,00
+        df = accumulate(later, self.path)
+        self.assertEqual(len(df), 5)
+        self.assertEqual(df.loc[pd.Timestamp("2026-12-22 10:00", tz="America/New_York"), "close"], 5.0, "o guardado não é trocado")
+        self.assertEqual(df.close.iloc[-1], 5.2)
+        self.assertEqual(list(df.columns), ["open", "high", "low", "close", "volume"], "só os preços são guardados")
+        self.assertEqual(str(df.index.tz), "America/New_York")
+
+    def test_the_history_outlives_the_ten_days(self):
+        accumulate(self.candles("2026-12-01 09:30", 4), self.path)
+        df = accumulate(self.candles("2026-12-22 09:30", 4), self.path)  # o Yahoo já não traz o dia 1
+        self.assertEqual(df.index[0], pd.Timestamp("2026-12-01 09:30", tz="America/New_York"))
+        self.assertEqual(len(df), 8)
 
 
 if __name__ == "__main__":

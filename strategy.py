@@ -1,8 +1,10 @@
+import os
 from datetime import time as dtime
 
-import numpy as np
 import pandas as pd
 from config import *
+
+CANDLE_COLUMNS = ["open", "high", "low", "close", "volume"]
 
 def load():
     import yfinance as yf              # só aqui: os testes não usam a internet
@@ -15,22 +17,33 @@ def load():
         df.index = df.index.tz_localize("UTC")
     return df.tz_convert(TZ).dropna()
 
-# ---------- Estratégia antiga (cruzamento de EMAs) ----------
-def signals_ema(df):
-    f = df["close"].ewm(span=EMA_FAST, adjust=False).mean()
-    s = df["close"].ewm(span=EMA_SLOW, adjust=False).mean()
-    tr = pd.concat([df.high - df.low,
-                    (df.high - df.close.shift()).abs(),
-                    (df.low  - df.close.shift()).abs()], axis=1).max(axis=1)
-    df["ema_fast"], df["ema_slow"] = f, s
-    df["atr"] = tr.rolling(ATR_LEN).mean()
+# ---------- Histórico ----------
+def accumulate(fresh, path=CANDLES_FILE):
+    """
+    Junta os candles fechados que chegaram aos que já estavam guardados e devolve tudo.
 
-    up = (f > s) & (f.diff() > 0) & (s.diff() > 0)
-    dn = (f < s) & (f.diff() < 0) & (s.diff() < 0)
-    df["trend"] = np.where(up, 1, np.where(dn, -1, 0))
-    df["buy"]  = (df.trend == 1)  & (df.trend.shift() != 1)
-    df["sell"] = (df.trend == -1) & (df.trend.shift() != -1)
-    return df.dropna()
+    O Yahoo só devolve os últimos 10 dias destes candles: sem guardar, nunca haveria dados para avaliar a estratégia.
+    Um candle guardado nunca é trocado pelo que chega depois, para que um dia já simulado não mude de resultado.
+    """
+    df = merge(stored(path), fresh)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    df.to_csv(path, float_format="%.6f")
+    return df
+
+def stored(path=CANDLES_FILE):
+    """Os candles guardados, no horário de Nova York, ou None se ainda não há nenhum."""
+    if not os.path.exists(path):
+        return None
+    old = pd.read_csv(path, index_col=0)
+    old.index = pd.to_datetime(old.index, utc=True).tz_convert(TZ)
+    return old
+
+def merge(old, fresh):
+    """Os guardados mais os novos; num horário que está nos dois, fica o guardado."""
+    fresh = fresh[[c for c in CANDLE_COLUMNS if c in fresh]]
+    if old is None:
+        return fresh.sort_index()
+    return pd.concat([old, fresh[~fresh.index.isin(old.index)]]).sort_index()
 
 # ---------- Indicadores ----------
 def rsi(close, n):
@@ -104,29 +117,42 @@ def simulate(df, day, finished=True):
         close(float(bars.close.iloc[-1]), bars.index[-1], "FECHAMENTO")
     return trades, pos
 
+# ---------- Números ----------
+def summary(trades):
+    """Os números de uma lista de operações, com juros compostos: o mesmo cálculo no backtest e no placar."""
+    if len(trades) == 0:
+        return dict(trades=0)
+    ret = pd.Series([t["pnl_pct"] for t in trades]) / 100
+    eq = (1 + ret).cumprod()
+    gains, losses = ret[ret > 0].sum(), -ret[ret < 0].sum()
+    return dict(trades=len(ret), wins=int((ret > 0).sum()), total=eq.iloc[-1] - 1,
+                profit_factor=gains / losses if losses else None,           # None: nenhuma perda ainda
+                drawdown=(eq / eq.cummax().clip(lower=1) - 1).min())
+
+def hold(df, first, last):
+    """Quanto o dólar andou da abertura do primeiro dia ao fechamento do último, só no horário da sessão."""
+    a, b = session(df, first), session(df, last)
+    return b.close.iloc[-1] / a.open.iloc[0] - 1 if len(a) and len(b) else None
+
 # ---------- Backtest ----------
 def backtest(df):
     """As mesmas regras do bot, em todos os dias que os dados trazem."""
     days = sorted({d for d in df.index.date if len(session(df, d))})
-    tr = pd.DataFrame([t for d in days for t in simulate(df, d)[0]])
+    trades = [t for d in days for t in simulate(df, d)[0]]
+    s = summary(trades)
     print(f"Dias:            {len(days)}")
-    if tr.empty:
-        print("Nenhuma operação."); return tr
-
-    ret = tr.pnl_pct / 100
-    eq = (1 + ret).cumprod()
-    dd = (eq / eq.cummax().clip(lower=1) - 1).min()
-    gains, losses = ret[ret > 0].sum(), -ret[ret < 0].sum()
-    bh = df.close.iloc[-1] / df.close.iloc[0] - 1
-
-    print(f"Operações:       {len(tr)}")
-    print(f"Taxa de acerto:  {(ret > 0).mean():.1%}")
-    print(f"Retorno total:   {eq.iloc[-1] - 1:.2%}")
-    print(f"Fator de lucro:  {gains / losses if losses else float('inf'):.2f}")
-    print(f"Drawdown máx.:   {dd:.2%}")
-    print(f"Buy & hold:      {bh:.2%}")
+    if not s["trades"]:
+        print("Nenhuma operação."); return pd.DataFrame()
+    print(f"Operações:       {s['trades']}")
+    print(f"Taxa de acerto:  {s['wins'] / s['trades']:.1%}")
+    print(f"Retorno total:   {s['total']:.2%}")
+    print(f"Fator de lucro:  {'sem perdas' if s['profit_factor'] is None else format(s['profit_factor'], '.2f')}")
+    print(f"Drawdown máx.:   {s['drawdown']:.2%}")
+    print(f"Buy & hold:      {hold(df, days[0], days[-1]):.2%}")
+    tr = pd.DataFrame(trades)
     print(tr.result.value_counts().to_string())
     return tr
 
 if __name__ == "__main__":
-    print(backtest(signals(load())).tail(10))
+    # com o histórico guardado pelo bot, quando ele existe; sem ele, só os 10 dias do Yahoo. Aqui nada é gravado.
+    print(backtest(signals(merge(stored(), load()))).tail(10))
