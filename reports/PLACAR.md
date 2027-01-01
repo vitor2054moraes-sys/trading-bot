@@ -4,10 +4,10 @@ Tudo o que a versão atual do bot simulou desde 2026-12-22, com as regras do REA
 
 | | |
 |---|---|
-| Dias simulados | 6 |
+| Dias simulados | 7 |
 | Operações | 0 |
-| O dólar no mesmo período | +0.81% |
+| O dólar no mesmo período | +0.82% |
 
 Com menos de 30 operações, estes números não dizem se a estratégia funciona: são só o registro do que ela fez.
 
-_Atualizado em 2026-12-30 às 21:50 (NY)._
+_Atualizado em 2026-12-31 às 21:51 (NY)._
